@@ -1,0 +1,11 @@
+#!/bin/bash
+# Run with sudo. It never overwrites existing settings, and does not turn the timer on.
+set -euo pipefail
+cd "$(dirname "$0")"; CONF=/etc/pi-auto-backup
+command -v restic >/dev/null && command -v rclone >/dev/null || apt-get install -y restic rclone
+install -m 755 pi-auto-backup /usr/local/sbin/
+install -m 644 pi-auto-backup.service pi-auto-backup.timer /etc/systemd/system/
+install -d -m 700 $CONF
+for f in config excludes; do [ -e $CONF/$f ] || install -m 600 examples/$f $CONF/; done
+systemctl daemon-reload
+echo 'Installed. Next: the password, access to Google and "pi-auto-backup init" (see the README).'

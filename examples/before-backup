@@ -1,0 +1,17 @@
+#!/bin/bash
+# A database changes while it is being copied: save a consistent copy of it here. $1 is the folder to put it in.
+# Copy to /etc/pi-auto-backup/before-backup, make it executable, and keep only what you need.
+set -euo pipefail
+
+# PostgreSQL in a container
+docker exec my-postgres sh -c 'pg_dumpall -U "$POSTGRES_USER"' > "$1/postgres.sql.new"
+tail -5 "$1/postgres.sql.new" | grep -q "dump complete"
+mv "$1/postgres.sql.new" "$1/postgres.sql"
+
+# SQLite
+python3 -I - /path/to/data.db "$1/data.db" <<'P'
+import sqlite3, sys
+source, copy = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True), sqlite3.connect(sys.argv[2])
+source.backup(copy)
+assert copy.execute("pragma integrity_check").fetchone()[0] == "ok"
+P

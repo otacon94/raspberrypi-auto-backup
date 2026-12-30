@@ -1,0 +1,95 @@
+# raspberrypi-auto-backup
+
+Nightly, encrypted, incremental backup of a Raspberry Pi to Google Drive, with [restic](https://restic.net) and [rclone](https://rclone.org).
+
+- **Encrypted before it leaves**: Drive only ever sees unreadable data.
+- **Incremental**: after the first one, only the changes are uploaded.
+- **Tidy**: it keeps the last two backups (`KEEP`) and drops the older ones.
+- **Tells you when it fails**: optionally, with a message on Telegram or Slack.
+- **Discreet**: on Drive it only sees the files it created (`drive.file` scope), and it can skip the night while a service is in use.
+
+Tested on Raspberry Pi OS 12 (bookworm) with restic 0.14 and rclone 1.60. You need your own access to Google: the author's is for personal use only ([privacy policy](PRIVACY.md)).
+
+## 1. Install
+
+```bash
+git clone https://github.com/otacon94/raspberrypi-auto-backup.git
+cd raspberrypi-auto-backup
+sudo ./install
+```
+
+## 2. The backup password
+
+It encrypts everything: **without it the backup cannot be opened**. Keep a copy away from the Raspberry Pi, for example in a password manager.
+
+```bash
+sudo sh -c 'umask 077; printf "Password: "; stty -echo; read -r p; stty echo; echo; printf %s "$p" > /etc/pi-auto-backup/password'
+```
+
+## 3. Access to Google
+
+rclone's default client is shared by everybody and is often blocked (`rate_limit_exceeded`), so create your own. It is free and needs no credit card.
+
+1. Create a project in the [Google Cloud Console](https://console.cloud.google.com).
+2. **APIs & Services → Library → Google Drive API → Enable**.
+3. **Google Auth Platform**: app name, email, **External** audience. **Branding** also asks for a home page and a privacy policy: two pages of a public repository will do. Leave the logo empty.
+4. **Audience → Publish app**. While the app is in testing, access expires after 7 days.
+5. **Clients → Create client → Desktop app**: it gives you an ID and a secret.
+
+A service account does not work with a Gmail account: it has no storage of its own.
+
+Consent is given in a browser. If the Raspberry Pi has no screen, connect from your computer and bring port 53682 along:
+
+```bash
+ssh -L 53682:127.0.0.1:53682 user@raspberrypi
+sudo rclone --config /etc/pi-auto-backup/rclone.conf config
+```
+
+Create a new remote: name `drive`, type `drive`, the ID and secret from step 5, scope `drive.file`. Accept the rest, and open the link it prints in your computer's browser.
+
+## 4. Settings
+
+In `/etc/pi-auto-backup`, readable by root only:
+
+| File | What it holds |
+|---|---|
+| `config` | how many backups to keep, what to save, upload speed, services that make it skip the night |
+| `excludes` | paths to leave out |
+| `before-backup` | optional: consistent copies of your databases, from [`examples/before-backup`](examples/before-backup) |
+| `password`, `rclone.conf` | secrets: never put them in a repository |
+
+### A message when it fails
+
+Telegram, Slack or both, in `config`:
+
+- **Telegram**: create a bot with [@BotFather](https://t.me/BotFather) and put its token in `TELEGRAM_TOKEN`. Write anything to your bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates`: the number in `chat.id` is your `TELEGRAM_CHAT`.
+- **Slack**: create an [incoming webhook](https://api.slack.com/messaging/webhooks) for the channel you want and put its address in `SLACK_WEBHOOK`.
+
+Then try it: `sudo pi-auto-backup message`
+
+You hear from it only when a backup fails or takes too long. If the Raspberry Pi is off or offline it cannot tell you, so look at the date of the last backup now and then.
+
+## 5. First backup
+
+```bash
+sudo pi-auto-backup init
+sudo systemctl start --no-block pi-auto-backup     # the first one is the longest
+journalctl -fu pi-auto-backup
+sudo systemctl enable --now pi-auto-backup.timer   # then, every night at 1:15
+```
+
+`/var/lib/pi-auto-backup/last-success` is updated by every good backup: check its date to notice when something is wrong.
+
+## Restore
+
+```bash
+sudo pi-auto-backup restic snapshots
+sudo pi-auto-backup restic ls latest /etc
+sudo pi-auto-backup restic restore latest --target /tmp/restore --include /etc/fstab
+```
+
+For a new disk: install Raspberry Pi OS, repeat steps 1 to 3 with the same password (without `init`), then restore into a folder and copy what you need. `fstab` and `cmdline.txt` hold the identifiers of the old disk: do not copy them as they are. Try a restore now and then: a backup nobody has ever read back is only a hope.
+
+## License
+
+[MIT](LICENSE)

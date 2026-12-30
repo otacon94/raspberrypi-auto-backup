@@ -1,0 +1,54 @@
+#!/bin/bash
+# Encrypted, incremental backup to Google Drive with restic and rclone. Settings live in /etc/pi-auto-backup
+#   pi-auto-backup init        once: create the encrypted repository on Drive
+#   pi-auto-backup             make a backup, then drop the old ones
+#   pi-auto-backup message …   send a message, to try the Telegram or Slack settings
+#   pi-auto-backup restic …    any restic command, already pointed at the backup: restic snapshots
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CONF=${PI_BACKUP_CONF:-/etc/pi-auto-backup}; STATE=${PI_BACKUP_STATE:-/var/lib/pi-auto-backup}
+TARGET=rclone:drive:raspberrypi-backup SOURCES="/ /boot/firmware" KEEP=2 UPLOAD_LIMIT=5000 SKIP_IF_ACTIVE= BEFORE=
+TELEGRAM_TOKEN= TELEGRAM_CHAT= SLACK_WEBHOOK=
+[ ! -f "$CONF/config" ] || . "$CONF/config"
+export RCLONE_CONFIG=$CONF/rclone.conf RESTIC_PASSWORD_FILE=$CONF/password RESTIC_REPOSITORY=$TARGET
+export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-/var/cache/restic} GOMAXPROCS=2
+
+post() { curl -fsS -o /dev/null --max-time 20 --retry 4 --retry-connrefused -K - "$@"; }
+message() {  # to every service configured. The addresses are secret: through stdin, they stay out of the process list
+  [ -n "$TELEGRAM_TOKEN$SLACK_WEBHOOK" ] || { echo "no message service is configured" >&2; return 1; }
+  local failed=0
+  [ -z "$TELEGRAM_TOKEN" ] || printf 'url = "%s/bot%s/sendMessage"\n' "${TELEGRAM_API:-https://api.telegram.org}" "$TELEGRAM_TOKEN" |
+    post --data-urlencode "chat_id=$TELEGRAM_CHAT" --data-urlencode "text=$1" || failed=1
+  [ -z "$SLACK_WEBHOOK" ] || printf 'url = "%s"\n' "$SLACK_WEBHOOK" |
+    post -H "Content-Type: application/json" --data "$(python3 -c 'import json, sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" || failed=1
+  return $failed
+}
+
+case "${1:-}" in
+  message) message "${2:-✅ Backup messages work.}"; exit ;;
+  after)  # run by systemd when the backup ends, however it ended
+    [ "${SERVICE_RESULT:-success}" != success ] && [ -n "$TELEGRAM_TOKEN$SLACK_WEBHOOK" ] || exit 0
+    last=never; [ ! -e "$STATE/last-success" ] || last=$(date -r "$STATE/last-success" '+%Y-%m-%d %H:%M')
+    message "⚠️ $(hostname): the backup failed ($SERVICE_RESULT). Last good one: $last."
+    exit ;;
+  restic) shift; exec restic "$@" ;;
+  init) exec restic init ;;
+  "") ;;
+  *) echo "unknown command: $1" >&2; exit 2 ;;
+esac
+
+umask 077
+mkdir -p "$STATE/data"
+exec 9>"$STATE/lock"; flock -n 9 || { echo "already running"; exit 0; }
+for unit in $SKIP_IF_ACTIVE; do
+  ! systemctl is-active -q "$unit" || { echo "$unit is in use: skipping"; exit 0; }
+done
+[ -z "$BEFORE" ] || "$BEFORE" "$STATE/data"  # e.g. consistent copies of the databases
+
+restic unlock -q
+rc=0; restic backup -q --limit-upload "$UPLOAD_LIMIT" --one-file-system --exclude-caches --exclude-file="$CONF/excludes" --tag nightly $SOURCES || rc=$?
+[ $rc = 0 ] || [ $rc = 3 ] || exit $rc  # 3: some file changed or went away while it was being read
+restic forget -q --tag nightly --group-by host --keep-last "$KEEP" --prune --max-unused 10%
+[ "$(date +%d)" != 15 ] || restic check -q --read-data-subset=5%  # once a month, read back part of the data
+date +%s > "$STATE/last-success"; chmod 644 "$STATE/last-success"; chmod 711 "$STATE"
+echo "backup done"

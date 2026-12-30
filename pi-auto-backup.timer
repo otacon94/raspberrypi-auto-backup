@@ -1,0 +1,7 @@
+[Unit]
+Description=Encrypted backup to Google Drive, every night
+[Timer]
+OnCalendar=*-*-* 01:15:00
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

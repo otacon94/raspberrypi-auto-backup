@@ -1,0 +1,11 @@
+/var/swap
+/var/cache
+/var/tmp
+/tmp
+/var/log/journal
+/var/lib/docker/overlay2
+/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs
+/home/*/.cache
+/home/*/.npm
+/root/.cache
+/lost+found

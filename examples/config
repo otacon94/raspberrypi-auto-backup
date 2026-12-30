@@ -1,0 +1,11 @@
+# Copy to /etc/pi-auto-backup/config. The commented lines are the defaults.
+#TARGET=rclone:drive:raspberrypi-backup
+#SOURCES="/ /boot/firmware"
+#KEEP=2                # how many backups to keep
+#UPLOAD_LIMIT=5000     # KiB per second, 0 = no limit
+#SKIP_IF_ACTIVE="my-service.service"               # skip the night if any of these is active
+#BEFORE=/etc/pi-auto-backup/before-backup          # program to run first; it is given a folder to write to
+# For a message when a backup fails: Telegram, Slack or both
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHAT=
+#SLACK_WEBHOOK=
