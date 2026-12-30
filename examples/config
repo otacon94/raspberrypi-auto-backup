@@ -1,5 +1,7 @@
 # Copy to /etc/pi-auto-backup/config. The commented lines are the defaults.
+# Where the backup goes: the path from the root of your Drive, after "rclone:drive:"
 #TARGET=rclone:drive:raspberrypi-backup
+#TARGET="rclone:drive:My folder/raspberrypi-backup"
 #SOURCES="/ /boot/firmware"
 #KEEP=2                # how many backups to keep
 #UPLOAD_LIMIT=5000     # KiB per second, 0 = no limit

@@ -53,10 +53,18 @@ In `/etc/pi-auto-backup`, readable by root only:
 
 | File | What it holds |
 |---|---|
-| `config` | how many backups to keep, what to save, upload speed, services that make it skip the night |
+| `config` | the folder on Drive, how many backups to keep, what to save, upload speed, services that make it skip the night |
 | `excludes` | paths to leave out |
 | `before-backup` | optional: consistent copies of your databases, from [`examples/before-backup`](examples/before-backup) |
 | `password`, `rclone.conf` | secrets: never put them in a repository |
+
+### The folder on Drive
+
+`TARGET` holds its full path from the root of your Drive, for example `rclone:drive:RaspberryPi/raspberrypi-backup`. The folders are created for you.
+
+With the `drive.file` scope the app cannot see folders you made yourself: if a `RaspberryPi` is already there, Drive will show a second one with the same name. Let the app create it, then move your own files into it.
+
+To change it later, move the backup first: `sudo rclone --config /etc/pi-auto-backup/rclone.conf moveto drive:old/path drive:new/path`
 
 ### A message when it fails
 
