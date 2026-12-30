@@ -53,10 +53,23 @@ In `/etc/pi-auto-backup`, readable by root only:
 
 | File | What it holds |
 |---|---|
-| `config` | the folder on Drive, how many backups to keep, what to save, upload speed, services that make it skip the night |
+| `config` | the settings below |
 | `excludes` | paths to leave out |
 | `before-backup` | optional: consistent copies of your databases, from [`examples/before-backup`](examples/before-backup) |
 | `password`, `rclone.conf` | secrets: never put them in a repository |
+
+What you can set in `config`:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `TARGET` | `rclone:drive:raspberrypi-backup` | **where the backup goes**: the full path from the root of your Drive, after `rclone:drive:` |
+| `SOURCES` | `"/ /boot/firmware"` | what to save; other disks are left out unless you list them |
+| `KEEP` | `2` | how many backups to keep |
+| `UPLOAD_LIMIT` | `5000` | upload speed in KiB per second, `0` for no limit |
+| `SKIP_IF_ACTIVE` | none | services that make it skip the night while they are running |
+| `BEFORE` | none | program to run first, such as `/etc/pi-auto-backup/before-backup` |
+| `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` | none | Telegram message when a backup fails |
+| `SLACK_WEBHOOK` | none | Slack message when a backup fails |
 
 ### The folder on Drive
 
