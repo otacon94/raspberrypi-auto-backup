@@ -1,0 +1,7 @@
+[Unit]
+Description=Flashable image to Google Drive, every night
+[Timer]
+OnCalendar=*-*-* 02:30:00
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

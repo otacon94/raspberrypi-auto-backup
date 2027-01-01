@@ -101,6 +101,36 @@ sudo systemctl enable --now pi-auto-backup.timer   # then, every night at 1:15
 
 `/var/lib/pi-auto-backup/last-success` is updated by every good backup: check its date to notice when something is wrong.
 
+## A flashable image (optional)
+
+The backup above is made of files. `pi-image` also makes a whole disk image: write it to a new disk and the Raspberry Pi starts.
+
+```bash
+sudo systemctl start --no-block pi-image     # the first one, now
+journalctl -fu pi-image
+sudo systemctl enable --now pi-image.timer   # then, every night at 2:30
+```
+
+It copies the running system into an image sized on the real data, not on the disk, leaving out the same paths as `excludes`. It compresses and encrypts the image with the same password, keeps it in `IMAGE_DIR` and uploads it. Only when the checksum on Drive matches, it deletes the older ones from both places, for good and not through the trash. It needs `zstd`, `openssl`, `rsync`, `dosfstools`, free space for about twice the data, and a system that starts from `PARTUUID`, as Raspberry Pi OS does.
+
+| Setting in `config` | Default | What it does |
+|---|---|---|
+| `IMAGE_TARGET` | `drive:raspberrypi-image` | folder on Drive |
+| `IMAGE_DIR` | `/var/lib/pi-image` | folder on the Raspberry Pi: add it to `excludes` |
+| `IMAGE_KEEP` | `2` | how many images to keep |
+| `IMAGE_HOOK` | none | program that gets the mounted image as `$1`, to put consistent copies of the databases in it |
+| `IMAGE_UPLOAD_LIMIT` | `0` | upload speed in KiB per second, `0` for no limit |
+
+While a service in `SKIP_IF_ACTIVE` is running, the image waits for up to three hours.
+
+To use one, decrypt it, then write the `.img.zst` with Raspberry Pi Imager (**Use custom**) to a disk larger than the image:
+
+```bash
+openssl enc -d -aes-256-ctr -pbkdf2 -iter 600000 -in NAME.img.zst.enc -out NAME.img.zst   # asks for the password
+```
+
+After the first start, `sudo raspi-config --expand-rootfs` and a reboot give it the whole disk. To get a single file back, decompress the image with `zstd -d` and mount its second partition on Linux: `sudo mount -o ro,loop,offset=$((1056768 * 512)) NAME.img /mnt`
+
 ## Restore
 
 ```bash

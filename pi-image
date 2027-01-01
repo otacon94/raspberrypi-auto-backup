@@ -1,0 +1,67 @@
+#!/bin/bash
+# Flashable image of the running Raspberry Pi, compressed, encrypted and uploaded to Google Drive.
+# It uses the settings, password and Drive access of pi-auto-backup, and keeps the last two images, on Drive and in IMAGE_DIR.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+CONF=${PI_BACKUP_CONF:-/etc/pi-auto-backup}; ROOT=${PI_IMAGE_ROOT:-/}; WORK=${PI_IMAGE_WORK:-/var/tmp/pi-image}
+IMAGE_TARGET=drive:raspberrypi-image IMAGE_KEEP=2 IMAGE_DIR=/var/lib/pi-image IMAGE_HOOK= IMAGE_UPLOAD_LIMIT=0 SKIP_IF_ACTIVE=
+[ ! -f "$CONF/config" ] || . "$CONF/config"
+export RCLONE_CONFIG=$CONF/rclone.conf
+if [ "${1:-}" = after ]; then  # run by systemd when it ends, however it ended
+  [ "${SERVICE_RESULT:-success}" = success ] || pi-auto-backup message "⚠️ $(hostname): the image failed ($SERVICE_RESULT)." || true
+  exit 0
+fi
+umask 077; exec 8>/run/lock/pi-image; flock -n 8 || { echo "already running"; exit 0; }
+for i in $(seq 36); do  # up to three hours: better late than skipped
+  busy=; for unit in $SKIP_IF_ACTIVE; do ! systemctl is-active -q "$unit" || busy=$unit; done
+  [ -n "$busy" ] || break; echo "$busy is in use: waiting"; sleep 300
+done
+[ -z "$busy" ] || { echo "$busy is still in use: giving up" >&2; exit 1; }
+
+clean() { cd /; for m in "$WORK/root/boot/firmware" "$WORK/root"; do ! mountpoint -q "$m" || umount "$m" || umount -l "$m"; done; for l in ${BOOT_LOOP:-} ${ROOT_LOOP:-}; do losetup -d "$l" 2>/dev/null || true; done; rm -f "$WORK"/*.img "$WORK"/excludes "$IMAGE_DIR"/*.partial; }
+BOOT_LOOP= ROOT_LOOP=; mkdir -p "$WORK/root" "$IMAGE_DIR"; trap clean EXIT; clean
+name=$(hostname)-$(date +%Y-%m-%d); img=$WORK/$name.img; file=$name.img.zst.enc; out=$IMAGE_DIR/$file.partial
+
+# The same exclusions as the nightly backup, but folders stay, empty, and Docker stays whole: this system has to start by itself
+while read -r p; do
+  case "$p" in ''|'#'*|/var/lib/docker*|/var/lib/containerd*) continue ;; esac
+  dir=; for f in ${ROOT%/}$p; do [ ! -d "$f" ] || dir=1; done
+  echo "$p${dir:+/*}"
+done < "$CONF/excludes" > "$WORK/excludes"
+printf '%s\n' "${WORK#"${ROOT%/}"}/*" "${IMAGE_DIR#"${ROOT%/}"}/*.img.zst.enc*" /lost+found '/boot/firmware/*' >> "$WORK/excludes"
+copy() { local rc=0; rsync -aHAXx --numeric-ids "$@" || rc=$?; [ $rc = 0 ] || [ $rc = 24 ]; }  # 24: some files went away meanwhile
+
+used=$(copy -n --stats --exclude-from="$WORK/excludes" "${ROOT%/}/" "$WORK/root/" | sed -n 's/^Total file size: \([0-9,.]*\).*/\1/p' | tr -d ,.)
+boot=$((512 * 2048)); first=8192; root=$((first + boot)); total=$((root + used / 512 * 112 / 100 + 2 * 1024 * 2048)); total=$((total / 8192 * 8192))
+free=$(df --output=avail -B512 "$WORK" | tail -1); [ "$free" -gt $((total * 2)) ] || { echo "not enough free space" >&2; exit 1; }
+id=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')  # a new disk identifier, so that the copy and the original can be plugged in together
+truncate -s $((total * 512)) "$img"
+printf 'label: dos\nlabel-id: 0x%s\nstart=%s, size=%s, type=c\nstart=%s, type=83\n' "$id" $first $boot $root | sfdisk -q "$img"
+BOOT_LOOP=$(losetup -f --show -o $((first * 512)) --sizelimit $((boot * 512)) "$img")
+ROOT_LOOP=$(losetup -f --show -o $((root * 512)) "$img")
+mkfs.vfat -F 32 -n BOOTFS "$BOOT_LOOP" > /dev/null; mkfs.ext4 -q -L rootfs "$ROOT_LOOP"
+mount "$ROOT_LOOP" "$WORK/root"
+echo "copying $((used / 1000000)) MB"
+for pass in 1 2; do copy --delete --exclude-from="$WORK/excludes" "${ROOT%/}/" "$WORK/root/"; done  # the second pass picks up what changed during the first
+mkdir -p "$WORK/root/boot/firmware"; mount "$BOOT_LOOP" "$WORK/root/boot/firmware"
+rsync -rt --modify-window=2 "${ROOT%/}/boot/firmware/" "$WORK/root/boot/firmware/"
+[ -z "$IMAGE_HOOK" ] || "$IMAGE_HOOK" "$WORK/root"  # e.g. consistent copies of the databases
+old=$(sed -n 's/.*root=PARTUUID=\([0-9a-f]*\)-02.*/\1/p' "$WORK/root/boot/firmware/cmdline.txt"); [ -n "$old" ] || { echo "cmdline.txt does not use PARTUUID" >&2; exit 1; }
+sed -i "s/PARTUUID=$old-/PARTUUID=$id-/g" "$WORK/root/boot/firmware/cmdline.txt" "$WORK/root/etc/fstab"
+grep -q "PARTUUID=$id-02" "$WORK/root/etc/fstab"
+sync; umount "$WORK/root/boot/firmware"; umount "$WORK/root"
+e2fsck -fn "$ROOT_LOOP" > /dev/null 2>&1; fsck.vfat -n "$BOOT_LOOP" > /dev/null
+losetup -d "$BOOT_LOOP"; losetup -d "$ROOT_LOOP"; BOOT_LOOP= ROOT_LOOP=
+
+crypt() { openssl enc -aes-256-ctr -pbkdf2 -iter 600000 -pass "file:$CONF/password" "$@"; }
+echo "compressing"; zstd -q -T3 -3 --check -c "$img" | crypt -salt > "$out"
+crypt -d < "$out" | zstd -tq || { echo "the encrypted file does not open correctly" >&2; exit 1; }
+rm "$img"; mv "$out" "$IMAGE_DIR/$file"; out=$IMAGE_DIR/$file
+echo "uploading $(($(stat -c %s "$out") / 1000000)) MB"; rclone copyto --bwlimit "${IMAGE_UPLOAD_LIMIT}k" --drive-chunk-size 64M "$out" "$IMAGE_TARGET/$file"
+local_sum=$(md5sum < "$out" | cut -c1-32); drive_sum=$(rclone md5sum "$IMAGE_TARGET/$file" | cut -c1-32)
+[ "$local_sum" = "$drive_sum" ] || { echo "the copy on Drive is different: old images stay" >&2; exit 1; }
+# Only now the older ones can go
+old() { grep -E "^$(hostname)-[0-9-]{10}\.img\.zst\.enc$" | sort | head -n "-$IMAGE_KEEP" || true; }
+rclone lsf "$IMAGE_TARGET" | old | while read -r f; do rclone deletefile --drive-use-trash=false "$IMAGE_TARGET/$f"; done
+ls "$IMAGE_DIR" | old | while read -r f; do rm -- "$IMAGE_DIR/$f"; done
+echo "image done: $name"

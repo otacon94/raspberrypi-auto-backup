@@ -1,0 +1,11 @@
+[Unit]
+Description=Flashable, encrypted image to Google Drive
+Wants=network-online.target
+After=network-online.target docker.service pi-auto-backup.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pi-image
+ExecStopPost=/usr/local/sbin/pi-image after
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=12h
