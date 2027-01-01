@@ -121,6 +121,8 @@ It copies the running system into an image sized on the real data, not on the di
 | `IMAGE_HOOK` | none | program that gets the mounted image as `$1`, to put consistent copies of the databases in it |
 | `IMAGE_UPLOAD_LIMIT` | `0` | upload speed in KiB per second, `0` for no limit |
 
+`last-success` in `IMAGE_DIR` is updated by every good image. If images are all you want, leave `pi-auto-backup.timer` off.
+
 While a service in `SKIP_IF_ACTIVE` is running, the image waits for up to three hours.
 
 To use one, decrypt it, then write the `.img.zst` with Raspberry Pi Imager (**Use custom**) to a disk larger than the image:

@@ -64,4 +64,5 @@ local_sum=$(md5sum < "$out" | cut -c1-32); drive_sum=$(rclone md5sum "$IMAGE_TAR
 old() { grep -E "^$(hostname)-[0-9-]{10}\.img\.zst\.enc$" | sort | head -n "-$IMAGE_KEEP" || true; }
 rclone lsf "$IMAGE_TARGET" | old | while read -r f; do rclone deletefile --drive-use-trash=false "$IMAGE_TARGET/$f"; done
 ls "$IMAGE_DIR" | old | while read -r f; do rm -- "$IMAGE_DIR/$f"; done
+touch "$IMAGE_DIR/last-success"
 echo "image done: $name"
